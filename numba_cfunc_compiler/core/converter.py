@@ -1,6 +1,7 @@
 import ast
 
 from numba_cfunc_compiler.core.names import (
+    UNWRAP_SOURCE_NAME,
     state_aug_name,
     state_slot_name,
     state_store_name,
@@ -41,7 +42,10 @@ class NumbaASTConverter(ast.NodeTransformer):
         state_names: frozenset[str] = frozenset(),
         method_manager=None,
     ):
+        from numba_cfunc_compiler.numba_methods import _local_names
+
         self.tree = tree
+        self.local_names = _local_names(tree) | set(variable_factory.variable_by_name)
         self.variable_factory = variable_factory
         self.call_globals = dict(call_globals or {})
         self.host_globals = host_globals or {}
@@ -202,7 +206,25 @@ class NumbaASTConverter(ast.NodeTransformer):
             lowered = self.method_manager.rewrite_call(node, self)
             if lowered is not None:
                 return self.generic_visit(lowered)
-        return self.generic_visit(node)
+        from numba_cfunc_compiler.core.value_calls import resolve_value_callable, value_callable_name
+
+        namespace = {**self.host_globals, **self.call_globals}
+        value_call = resolve_value_callable(node.func, namespace, self.local_names)
+        node = self.generic_visit(node)
+        if value_call is not None:
+            name = value_callable_name(value_call)
+            self.call_globals[name] = value_call
+            node.func = ast.Name(id=name, ctx=ast.Load())
+            node.args = [
+                ast.Starred(value=AST.function_call(UNWRAP_SOURCE_NAME, arg.value), ctx=ast.Load())
+                if isinstance(arg, ast.Starred)
+                else AST.function_call(UNWRAP_SOURCE_NAME, arg)
+                for arg in node.args
+            ]
+            for keyword in node.keywords:
+                if keyword.arg is not None:
+                    keyword.value = AST.function_call(UNWRAP_SOURCE_NAME, keyword.value)
+        return node
 
     @with_handlers("Expr")
     def visit_Expr(self, node):
@@ -221,7 +243,7 @@ class NumbaASTConverter(ast.NodeTransformer):
     def _lower_set_output(self, name_node, value_node):
         if not isinstance(name_node, ast.Constant) or not isinstance(name_node.value, str):
             raise TypeError(f"set_output name must be a string constant matching an output name: {ast.unparse(name_node)}")
-        output_var = self.variable_factory.from_variable_name(name_node.value)
+        output_var = self.variable_factory.output_by_name.get(name_node.value)
         if output_var is None:
             raise KeyError(f"set_output called with unknown output name '{name_node.value}'")
         if not isinstance(output_var, OutputAccess):

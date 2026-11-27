@@ -98,7 +98,7 @@ def register_value_method(native_type, method_name: str, implementation, arg_nam
         raise ValueError("Method argument names must be identifiers")
     if not _check_registration(native_type, method_name, implementation, arg_names, "method"):
         return implementation
-    compiled = register_jitable(inline="always")(implementation)
+    compiled = register_jitable(inline="always", error_model="numpy")(implementation)
     _build_overload(type(native_type), native_type, method_name, arg_names, compiled, False)
     _build_overload(InputValueType, native_type, method_name, arg_names, compiled, False)
     _build_overload(CopyStateValueType, native_type, method_name, arg_names, compiled, False)

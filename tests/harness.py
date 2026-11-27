@@ -29,6 +29,7 @@ from typing import Any, Generic, TypeVar, get_args, get_origin
 from numba import types
 
 from numba_cfunc_compiler.core.analysis import FunctionAnalyzer, InputTypeHandler, OutputAnalysis, OutputTypeHandler, ParameterInfo
+from numba_cfunc_compiler.core.annotations import resolve_signature
 from numba_cfunc_compiler.core.compile import CompilationResult, create_compiled_func
 from numba_cfunc_compiler.core.context import CompilationContext
 from numba_cfunc_compiler.core.defaults import register_all
@@ -210,7 +211,7 @@ def compile_function(func, *, call_globals=None, start_body=None, stop_body=None
         func_ptr = result.compiled_func.address
         # Pass func_ptr to C++ runtime
     """
-    sig = inspect.signature(func)
+    sig = resolve_signature(func, localns=call_globals)
     compile_args = []
 
     for pname, param in sig.parameters.items():

@@ -3,7 +3,8 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-from numba_cfunc_compiler.core.analysis import FunctionAnalyzer
+from numba_cfunc_compiler.core.analysis import FunctionAnalyzer, InputCategory
+from numba_cfunc_compiler.core.annotations import resolve_signature
 from numba_cfunc_compiler.core.names import INTERNAL_PREFIX
 from numba_cfunc_compiler.core.variable_factory import VariableFactory
 from numba_cfunc_compiler.extension.callback_components import ComponentInputs, ComponentRegistry
@@ -47,6 +48,7 @@ class NumbaFunctionInfo:
         self.analyzer = FunctionAnalyzer()
         self.extract_python_type_fn = extract_python_type_fn
         self.call_globals = dict(call_globals or {})
+        self.sig = resolve_signature(func, self.sig, globalns=self.func_globals, localns=self.call_globals)
 
         # Use try/except to re-throw with additional info (numba_node function name)
         try:
@@ -75,7 +77,15 @@ class NumbaFunctionInfo:
 
         self.input_analysis = self.analyzer.parse_input_annotation(self.sig, dict(bound.arguments))
         self.output_analysis = self.analyzer.parse_output_annotation(self.tree, self.sig)
-        self.state_analysis = self.analyzer.parse_state_annotation(self.tree, self.func_globals)
+        from numba_cfunc_compiler.numba_methods import _local_names
+
+        constants = {**self.func_globals, **self.call_globals}
+        if inspect.isfunction(self.func):
+            constants.update((name, cell.cell_contents) for name, cell in zip(self.func.__code__.co_freevars, self.func.__closure__ or ()))
+        for name in _local_names(self.tree):
+            constants.pop(name, None)
+        constants.update(self.input_analysis.get_by_category(InputCategory.CONSTANT))
+        self.state_analysis = self.analyzer.parse_state_annotation(self.tree, constants)
         self.variable_factory, self.component_metadata = self._create_variable_factory()
 
     def _create_variable_factory(self) -> tuple[VariableFactory, dict[str, Any]]:
