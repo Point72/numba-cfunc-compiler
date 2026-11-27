@@ -13,7 +13,7 @@ from numba import njit
 from numba.extending import overload, register_jitable
 
 from numba_cfunc_compiler import numba_methods
-from numba_cfunc_compiler.api import NumbaList, State, create_new_list, numba_method
+from numba_cfunc_compiler.api import NumbaArray, NumbaDict, NumbaList, State, create_new_array, create_new_dict, create_new_list, numba_method
 from numba_cfunc_compiler.types.builtin.enum.host import register_enum_family
 from tests.harness import CompiledNode, Signal, compile_function, numba_node
 from tests.test_structs import Quote, TypedQuoteType, _compile, _execute
@@ -186,6 +186,72 @@ def test_explicit_mutable_state():
     node = CompiledNode(compile_function(method_mutates_list), input_types=[int]).start()
     assert node.execute([10])[0] == 1
     assert node.execute([20])[0] == 2
+
+
+@pytest.mark.parametrize("inline", [True, False])
+@pytest.mark.filterwarnings("error::numba.core.errors.NumbaIRAssumptionWarning")
+def test_helper_dict_writes_persist_without_caller_read(inline):
+    @numba_method(force_inline=inline)
+    def accumulate(buckets, key, value):
+        total = buckets.get(key, 0.0) + value
+        buckets[key] = total
+        return total
+
+    @numba_method(force_inline=inline)
+    def nested(buckets, key, value):
+        return accumulate(buckets, key, value)
+
+    @numba_node
+    def node(k: Signal[int], x: Signal[float]) -> Signal[float]:
+        buckets: State[NumbaDict] = create_new_dict(int, float)
+        key = k * 1
+        value = x * 1.0
+        return nested(buckets, key, value)
+
+    compiled = CompiledNode(compile_function(node), input_types=[int, float]).start()
+    try:
+        assert [compiled.execute(values)[0] for values in [(7, 1.0), (3, 2.0), (7, 3.0)]] == [1.0, 2.0, 4.0]
+    finally:
+        compiled.stop()
+
+
+@pytest.mark.parametrize("inline", [True, False])
+def test_helper_array_writes_persist_when_result_is_unused(inline):
+    @numba_method(force_inline=inline)
+    def accumulate(values, value):
+        alias = values
+        alias[0] += value
+
+    @numba_node
+    def node(x: Signal[float]) -> Signal[float]:
+        values: State[NumbaArray] = create_new_array(float, 1)
+        previous = values[0]
+        value = x * 1.0
+        accumulate(values, value)
+        return previous
+
+    compiled = CompiledNode(compile_function(node), input_types=[float]).start()
+    try:
+        assert [compiled.execute([value])[0] for value in (1.0, 2.0, 3.0)] == [0.0, 1.0, 3.0]
+    finally:
+        compiled.stop()
+
+
+@pytest.mark.parametrize("inline", [True, False])
+def test_helpers_use_numpy_division_error_model(inline):
+    @numba_method(force_inline=inline)
+    def divide(value, divisor):
+        return value / divisor
+
+    @numba_node
+    def node(x: Signal[float], y: Signal[float]) -> Signal[float]:
+        value = x * 1.0
+        divisor = y * 1.0
+        return divide(value, divisor)
+
+    compiled = CompiledNode(compile_function(node), input_types=[float, float]).start()
+    assert compiled.execute([1.0, 0.0]) == (math.inf, True)
+    assert math.isnan(compiled.execute([0.0, 0.0])[0])
 
 
 def test_native_struct_and_enum_types():

@@ -12,6 +12,7 @@ from numba import cfunc, float64, int8, int64
 from numba.types import CPointer
 
 from numba_cfunc_compiler.compilation_cache import compile_cached
+from numba_cfunc_compiler.core.constants import freeze_global_dicts
 from numba_cfunc_compiler.core.context import CompilationContext
 from numba_cfunc_compiler.core.converter import NumbaASTConverter
 from numba_cfunc_compiler.core.errors import STATUS_ABI_VERSION, StatusCompiler
@@ -28,6 +29,7 @@ from numba_cfunc_compiler.core.postprocess import (
     apply_post_compilation,
     exported_entry_point_name,
 )
+from numba_cfunc_compiler.core.state_aliases import EXTERNAL_STATE_NAME, MarkBorrowedState, external_state
 from numba_cfunc_compiler.extension.callback_components import ComponentRegistry
 from numba_cfunc_compiler.frozen_globals import find_frozen_globals
 from numba_cfunc_compiler.numba_methods import NumbaMethodManager
@@ -115,7 +117,7 @@ def build_semantic_key(
     if method_hashes:
         payload["numba_methods"] = method_hashes
     payload["compiler_pipeline"] = {
-        "revision": 10,
+        "revision": 11,
         "numba": numba.__version__,
         "python": sys.version_info[:2],
     }
@@ -189,6 +191,7 @@ def create_compiled_func(
         helper_globals.update(call_globals)
     if callable(info.func) and not isinstance(info.func, ast.FunctionDef):
         helper_globals.update(inspect.getclosurevars(info.func).nonlocals)
+    freeze_global_dicts(tree, start_body or [], stop_body or [], helper_globals, variable_factory, info.component_metadata, info.call_globals)
     method_manager = NumbaMethodManager(variable_factory)
 
     # Lazy-load the NRT C library on first compilation
@@ -204,7 +207,7 @@ def create_compiled_func(
         state_names=frozenset(state_payloads),
         method_manager=method_manager,
     )
-    new_tree = transformer.visit(tree)
+    new_tree = ast.fix_missing_locations(MarkBorrowedState(state_payloads).visit(transformer.visit(tree)))
     new_func_code = ast.unparse(new_tree)
     keyed_input_bindings = tuple(sorted(variable_factory.typed_input_bindings.items()))
     keyed_basket_bindings = tuple(sorted(variable_factory.typed_keyed_bindings.items()))
@@ -298,6 +301,7 @@ def create_compiled_func(
     from numba_cfunc_compiler.types.native.output import bind_output
 
     exec_globals.update({bind_output_name(idx): bind_output(sink_type) for idx, sink_type in output_bindings})
+    exec_globals[EXTERNAL_STATE_NAME] = external_state
     exec_globals.update({bind_state_name(name): payload.bind_function for name, payload in state_payloads.items()})
     exec_globals.update({state_store_name(name): payload.store_function(name) for name, payload in state_payloads.items()})
     exec_globals.update(method_manager.build_bindings(exec_globals))

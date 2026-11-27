@@ -7,6 +7,7 @@ from typing import Any, get_args, get_origin
 
 from numba_cfunc_compiler.api import NumbaArray
 from numba_cfunc_compiler.core.analysis import ParameterInfo
+from numba_cfunc_compiler.core.constants import constant_integer
 from numba_cfunc_compiler.core.names import state_init_name
 from numba_cfunc_compiler.types.base import HostType
 from numba_cfunc_compiler.types.binding import ConstantPlan, StatePlan
@@ -97,12 +98,7 @@ class ArrayHostType(HostType):
         allowed = {t.__name__: t for t in (int, float, bool)}
         if not isinstance(elem_node, ast.Name) or elem_node.id not in allowed:
             raise TypeError("Array element type must be int, float, or bool")
-        if isinstance(length_node, ast.Constant):
-            length = length_node.value
-        elif isinstance(length_node, ast.Name):
-            length = globalns.get(length_node.id)
-        else:
-            length = None
+        length = constant_integer(length_node, globalns)
         return ArrayTypeMarker(allowed[elem_node.id], length)
 
     @classmethod

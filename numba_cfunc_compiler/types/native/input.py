@@ -219,6 +219,13 @@ def overload_unwrap_source(value):
 
         return impl
 
+    if isinstance(value, types.BaseTuple):
+
+        def impl(value):
+            return unwrap_source_args(value)
+
+        return impl
+
     def impl(value):
         return value
 

@@ -30,6 +30,7 @@ class VariableFactory:
         self.variables_by_access_type = defaultdict(list)
         self.component_variables = defaultdict(list)
         self.variable_by_name = {}
+        self.output_by_name = {}
         self.typed_struct_bindings = {}
         self.typed_struct_layouts = {}
         self.typed_input_bindings = {}
@@ -56,14 +57,15 @@ class VariableFactory:
         return self._bind_struct(struct_type, "copy")
 
     def add_variable(self, variable: VariableAccess, component: Any = None):
-        if variable.name in self.variable_by_name:
+        namespace = self.output_by_name if isinstance(variable, OutputAccess) else self.variable_by_name
+        if variable.name in namespace:
             raise ValueError(f"variable {variable.name} already exists")
         variable.variable_factory = self
         self.variables_by_access_type[type(variable)].append(variable)
         if component is not None:
             variable.component = component
             self.component_variables[component].append(variable)
-        self.variable_by_name[variable.name] = variable
+        namespace[variable.name] = variable
 
     def get_accesses(self, access_type: type):
         if not issubclass(access_type, VariableAccess):

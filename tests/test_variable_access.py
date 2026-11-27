@@ -8,7 +8,7 @@ from numba import cfunc, njit, types
 from numba.core.errors import TypingError
 from numba.extending import register_jitable
 
-from numba_cfunc_compiler.api import set_output
+from numba_cfunc_compiler.api import numba_method, set_output
 from numba_cfunc_compiler.core.analysis import FunctionAnalyzer, InputAnalysis, InputCategory, InputTypeHandler, ParameterInfo
 from numba_cfunc_compiler.core.compile import create_compiled_func
 from numba_cfunc_compiler.core.context import CompilationContext
@@ -32,6 +32,41 @@ from tests.harness import (
     numba_node,
     setup_standalone_context,
 )
+from tests.helpers import CtypesStructHostType
+
+
+class StatusPayload(ctypes.Structure):
+    _fields_ = [("valid", ctypes.c_int64), ("ticked", ctypes.c_int64)]
+
+
+class StatusPayloadHostType(CtypesStructHostType):
+    storage_type = StatusPayload
+
+
+@numba_method
+def payload_status(value):
+    alias = value
+    return alias.valid + alias.ticked * 10 + alias.source.valid[alias.source.index] * 100
+
+
+@numba_node
+def payload_status_node(value: Signal[StatusPayload]) -> Signal[int]:
+    return payload_status(value)
+
+
+def test_payload_fields_take_precedence_over_legacy_source_methods():
+    with setup_standalone_context():
+        HostTypeFactory.register(StatusPayloadHostType, priority=0)
+    result = compile_function(payload_status_node)
+    node = CompiledNode(result, [StatusPayload]).start()
+    payload = StatusPayload()
+    node._inputs[0] = ctypes.addressof(payload)
+    for valid, ticked, metadata, expected in [(0, 2, 1, 120), (1, 3, 0, 31)]:
+        payload.valid, payload.ticked = valid, ticked
+        node._in_valid[0] = metadata
+        node._call(0)
+        assert node._out_store[0] == expected
+    node.stop()
 
 
 @numba_node
