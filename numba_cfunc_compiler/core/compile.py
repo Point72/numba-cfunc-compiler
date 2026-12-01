@@ -12,7 +12,6 @@ from numba import cfunc, float64, int8, int64
 from numba.types import CPointer
 
 from numba_cfunc_compiler.compilation_cache import compile_cached
-from numba_cfunc_compiler.core.constants import freeze_global_dicts
 from numba_cfunc_compiler.core.context import CompilationContext
 from numba_cfunc_compiler.core.converter import NumbaASTConverter
 from numba_cfunc_compiler.core.errors import STATUS_ABI_VERSION, StatusCompiler
@@ -191,7 +190,6 @@ def create_compiled_func(
         helper_globals.update(call_globals)
     if callable(info.func) and not isinstance(info.func, ast.FunctionDef):
         helper_globals.update(inspect.getclosurevars(info.func).nonlocals)
-    freeze_global_dicts(tree, start_body or [], stop_body or [], helper_globals, variable_factory, info.component_metadata, info.call_globals)
     method_manager = NumbaMethodManager(variable_factory)
 
     # Lazy-load the NRT C library on first compilation
