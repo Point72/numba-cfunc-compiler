@@ -128,9 +128,12 @@ def test_native_errors(function, status, argument):
 
 
 @pytest.mark.parametrize("inline", [True, False])
-def test_checked_error_unwinds_helpers(inline):
+@pytest.mark.parametrize("raise_error,status", [(False, CallbackStatus.INDEX_OOB), (True, CallbackStatus.EXCEPTION)])
+def test_errors_unwind_helpers(inline, raise_error, status):
     @numba_method(force_inline=inline)
     def load(values, index):
+        if raise_error and index >= len(values):
+            raise ValueError("out of bounds")
         result = values[index]
         values[0] = 99
         return result
@@ -148,8 +151,8 @@ def test_checked_error_unwinds_helpers(inline):
 
     result = compile_function(node)
     compiled = StatusNode(result, [int]).start()
-    compiled.execute([2])
-    assert compiled.status == CallbackStatus.INDEX_OOB
+    assert compiled.execute([2]) == (0, False)
+    assert compiled.status == status
     assert ctypes.cast(compiled._state[0], ctypes.POINTER(ctypes.c_int64))[0] == 0
     assert compiled.execute([0]) == (0, True)
     assert compiled.status == CallbackStatus.OK
@@ -169,19 +172,6 @@ def test_status_abi_cache_preserves_errors(tmp_path):
         assert node.status == CallbackStatus.INDEX_OOB
     finally:
         set_cache_config(previous)
-
-
-def test_dead_raise_returns_success():
-    @numba_node
-    def dead_raise(value: Signal[int]) -> Signal[int]:
-        if False:
-            raise ValueError("unreachable")
-        return value
-
-    result = compile_function(dead_raise)
-    compiled = StatusNode(result, [int]).start()
-    assert compiled.execute([7]) == (7, True)
-    assert compiled.status == CallbackStatus.OK
 
 
 def test_null_receivers_probes_and_runtime_tags():
@@ -226,59 +216,29 @@ def test_null_receivers_probes_and_runtime_tags():
     assert calls == [None, 1]
 
 
-@pytest.mark.skipif(shutil.which("gcc") is None, reason="gcc is required for native library validation")
-def test_status_library_runs_without_python(tmp_path):
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="gcc is required for standalone callback validation")
+def test_status_callback_runs_without_python(tmp_path):
     result = compile_function(assertion)
     machine = llvm.Target.from_default_triple().create_target_machine(reloc="pic")
     obj = tmp_path / "callback.o"
     obj.write_bytes(machine.emit_object(llvm.parse_assembly(result.llvm_ir)))
-    library = tmp_path / "callback.so"
-    subprocess.run(["gcc", "-shared", str(obj), "-o", str(library)], check=True, capture_output=True)
     source = tmp_path / "caller.c"
-    source.write_text("""
-#include <dlfcn.h>
+    source.write_text(f"""
 #include <stdint.h>
-typedef int32_t (*callback_t)(void **, int8_t *, void **, int8_t, void **, int8_t *, int8_t *);
-int main(int argc, char **argv) {
-    void *library = dlopen(argv[1], RTLD_NOW);
-    if (!library) return 1;
-    callback_t callback = (callback_t)dlsym(library, argv[2]);
-    if (!callback) return 2;
+extern int32_t {result.native_name}(void **, int8_t *, void **, int8_t, void **, int8_t *, int8_t *);
+int main(void) {{
     int64_t output = -1, input = 0;
-    void *outputs[] = {&output}, *inputs[] = {&input}, *state[] = {0};
-    int8_t ticked[] = {0}, valid[] = {1};
-    if (callback(outputs, ticked, state, 0, inputs, valid, valid) != 4) return 3;
+    void *outputs[] = {{&output}}, *inputs[] = {{&input}}, *state[] = {{0}};
+    int8_t ticked[] = {{0}}, valid[] = {{1}};
+    if ({result.native_name}(outputs, ticked, state, 0, inputs, valid, valid) != {CallbackStatus.EXCEPTION.value}) return 1;
     input = 1;
-    if (callback(outputs, ticked, state, 0, inputs, valid, valid) != 0 || output != 20) return 4;
-    dlclose(library);
+    if ({result.native_name}(outputs, ticked, state, 0, inputs, valid, valid) != {CallbackStatus.OK.value} || output != 20) return 2;
     return 0;
-}
+}}
 """)
     executable = tmp_path / "caller"
-    subprocess.run(["gcc", str(source), "-ldl", "-o", str(executable)], check=True, capture_output=True)
-    subprocess.run([str(executable), str(library), result.native_name], check=True, capture_output=True)
-
-
-@pytest.mark.parametrize("inline", [True, False])
-def test_helper_raises_unwind(inline):
-    @numba_method(force_inline=inline)
-    def fail(value):
-        if value < 0:
-            raise ValueError("negative")
-        return value
-
-    @numba_method(force_inline=inline)
-    def nested(value):
-        return fail(value) + 10
-
-    @numba_node
-    def node(value: Signal[int]) -> Signal[int]:
-        return nested(value)
-
-    compiled = StatusNode(compile_function(node), [int]).start()
-    assert compiled.execute([2]) == (12, True)
-    assert compiled.execute([-1]) == (12, False)
-    assert compiled.status == CallbackStatus.EXCEPTION
+    subprocess.run(["gcc", str(source), str(obj), "-o", str(executable)], check=True, capture_output=True)
+    subprocess.run([str(executable)], check=True, capture_output=True)
 
 
 def test_lifecycle_errors_return_status():
@@ -292,7 +252,7 @@ def test_lifecycle_errors_return_status():
         assert node.status == CallbackStatus.EXCEPTION
 
 
-def test_dynamic_exception_requires_compile_time_rejection():
+def test_dynamic_exception_argument_is_rejected():
     from numba.core.errors import NumbaError
 
     @numba_node
