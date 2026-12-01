@@ -23,7 +23,6 @@ from numba_cfunc_compiler.api import (
 )
 from numba_cfunc_compiler.compilation_cache import CacheConfig, get_cache_config, set_cache_config
 from numba_cfunc_compiler.core.errors import CallbackStatus, StatusCompiler
-from numba_cfunc_compiler.core.postprocess import CompilationOptions
 from numba_cfunc_compiler.extension.ffi import register_ffi_method, register_ffi_tagged_method
 from numba_cfunc_compiler.types.native.ffi import ffi_ref_from_voidptr, ffi_ref_type, ffi_tagged_from_voidptr, ffi_tagged_ref_type
 from tests.harness import CFUNC_T, CompiledNode, Signal, compile_function, numba_node
@@ -156,15 +155,14 @@ def test_checked_error_unwinds_helpers(inline):
     assert compiled.status == CallbackStatus.OK
 
 
-def test_status_abi_cache_preserves_errors_and_strict_policy(tmp_path):
+def test_status_abi_cache_preserves_errors(tmp_path):
     previous = get_cache_config()
     set_cache_config(CacheConfig(enabled=True, directory=str(tmp_path)))
     try:
         original = compile_function(checked_array)
         cached = compile_function(checked_array)
-        strict = compile_function(checked_array, options=CompilationOptions(strict_exceptions=True))
         assert cached.compiled_func is None
-        assert cached.semantic_key == original.semantic_key != strict.semantic_key
+        assert cached.semantic_key == original.semantic_key
         node = StatusNode(cached, [int]).start()
         assert node.execute([-1]) == (1, True)
         node.execute([2])
@@ -173,25 +171,17 @@ def test_status_abi_cache_preserves_errors_and_strict_policy(tmp_path):
         set_cache_config(previous)
 
 
-@pytest.mark.parametrize("function", [assertion, missing_key, tuple_index])
-def test_strict_exception_policy_rejects_reachable_errors(function):
-    with pytest.raises(ValueError, match=r"test_callback_errors.py:\d+.*strict_exceptions"):
-        compile_function(function, options=CompilationOptions(strict_exceptions=True))
-
-
-def test_strict_exception_policy_allows_checked_errors_and_dead_raises():
+def test_dead_raise_returns_success():
     @numba_node
     def dead_raise(value: Signal[int]) -> Signal[int]:
         if False:
             raise ValueError("unreachable")
         return value
 
-    options = CompilationOptions(strict_exceptions=True)
-    for function in (checked_array, dead_raise):
-        result = compile_function(function, options=options)
-        compiled = StatusNode(result, [int]).start()
-        compiled.execute([0])
-        assert compiled.status == CallbackStatus.OK
+    result = compile_function(dead_raise)
+    compiled = StatusNode(result, [int]).start()
+    assert compiled.execute([7]) == (7, True)
+    assert compiled.status == CallbackStatus.OK
 
 
 def test_null_receivers_probes_and_runtime_tags():
@@ -270,7 +260,7 @@ int main(int argc, char **argv) {
 
 
 @pytest.mark.parametrize("inline", [True, False])
-def test_helper_raises_unwind_and_strict_mode_rejects_them(inline):
+def test_helper_raises_unwind(inline):
     @numba_method(force_inline=inline)
     def fail(value):
         if value < 0:
@@ -289,8 +279,6 @@ def test_helper_raises_unwind_and_strict_mode_rejects_them(inline):
     assert compiled.execute([2]) == (12, True)
     assert compiled.execute([-1]) == (12, False)
     assert compiled.status == CallbackStatus.EXCEPTION
-    with pytest.raises(ValueError, match="strict_exceptions"):
-        compile_function(node, options=CompilationOptions(strict_exceptions=True))
 
 
 def test_lifecycle_errors_return_status():

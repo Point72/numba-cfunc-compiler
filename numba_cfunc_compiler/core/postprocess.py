@@ -22,12 +22,10 @@ class CompilationOptions:
 
     fastmath:        enable fast-math in @cfunc.
     force_inline:    replace noinline → alwaysinline on the cfunc wrapper.
-    strict_exceptions: require proof that the callback cannot return EXCEPTION.
     """
 
     fastmath: bool = False
     force_inline: bool = False
-    strict_exceptions: bool = False
 
 
 def exported_entry_point_name(semantic_key: str) -> str:
@@ -60,10 +58,6 @@ def apply_post_compilation(
     ]
     if forbidden:
         raise ValueError(f"Callback requires unsupported Python exception runtime: {', '.join(sorted(forbidden))}")
-    if opts.strict_exceptions:
-        possible = LLVMIRHelper.return_constants(module.get_function(exported_entry_point))
-        if possible is None or not possible <= {0, 1, 2, 3}:
-            raise ValueError("strict_exceptions could not prove the absence of reachable exception paths")
 
     return str(module), exported_entry_point
 
