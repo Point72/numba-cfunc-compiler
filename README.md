@@ -68,6 +68,18 @@ Enum and enumset ABI layouts come from the registered enum family and host type 
 
 `NumbaList` and `NumbaDict` constant parameters are read-only in compiled callbacks. Mutating methods and item assignment fail during compilation, including through aliases and helper calls. The compiler allocates each constant container once per node instance during START, reuses it during EXECUTE, and frees it during STOP. Hosts must allocate the full `state_values` array, including the hidden slots in `constant_container_indices`, and call START once before EXECUTE and STOP once when the instance ends. `State[NumbaList]` and `State[NumbaDict]` remain mutable.
 
+Pass lookup dictionaries explicitly as `NumbaDict` constant parameters:
+
+```python
+from numba_cfunc_compiler.api import NumbaDict
+
+@numba_node
+def lookup(key: Signal[int], values: NumbaDict[int, int]) -> Signal[int]:
+    return values.get(key, 0)
+```
+
+Bind `values={1: 10, 2: 20}` when compiling the node. The compiler snapshots the supplied dictionary; later Python mutations take effect only when recompiling. Dictionaries referenced as globals are not automatically converted to native containers.
+
 ## Numba Methods
 
 Ordinary Python helper functions are compiled automatically when called by a compiled node:

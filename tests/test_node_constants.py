@@ -1,4 +1,4 @@
-"""Compile-time dimensions and lifecycle-owned dictionary snapshots."""
+"""Compile-time dimensions and explicitly passed dictionary constants."""
 
 import ast
 import types
@@ -6,15 +6,13 @@ import types
 import pytest
 from numba.core.errors import TypingError
 
-from numba_cfunc_compiler.api import NumbaArray, State, create_new_array, numba_method
+from numba_cfunc_compiler.api import NumbaArray, NumbaDict, State, create_new_array, numba_method
 from tests.harness import CompiledNode, Signal, compile_function, numba_node
 from tests.test_callback_errors import StatusNode
 from tests.test_compilation_cache import cache_config
 
 DIMENSIONS = types.ModuleType("dimensions")
 DIMENSIONS.WINDOW = 2
-LOOKUP = {2: 20, 1: 10}
-DIMENSIONS.LOOKUP = LOOKUP
 
 
 @numba_node
@@ -50,36 +48,32 @@ def lookup_value(mapping, key):
 
 
 @numba_node
-def frozen_lookup(value: Signal[int]) -> Signal[int]:
+def constant_lookup(value: Signal[int], values: NumbaDict[int, int]) -> Signal[int]:
     ordered = 0
-    for key in DIMENSIONS.LOOKUP:
+    for key in values:
         ordered = ordered * 10 + key
-    return ordered + lookup_value(LOOKUP, value)
+    return ordered + lookup_value(values, value)
 
 
 @numba_node
-def mutate_lookup(value: Signal[int]) -> Signal[int]:
-    alias = LOOKUP
+def mutate_lookup(value: Signal[int], values: NumbaDict[int, int]) -> Signal[int]:
+    alias = values
     alias[1] = value
     return alias[1]
 
 
-@numba_node
-def read_lookup(value: Signal[int]) -> Signal[int]:
-    return LOOKUP.get(value, 0)
-
-
-def test_global_dict_snapshots_are_owned_readonly_and_keyed(monkeypatch, tmp_path):
+def test_dict_constant_is_owned_readonly_and_keyed(tmp_path):
+    mapping = {2: 20, 1: 10}
     with cache_config(directory=str(tmp_path)):
-        first = compile_function(frozen_lookup)
-        cached = compile_function(frozen_lookup)
+        first = compile_function(constant_lookup, values=mapping)
+        cached = compile_function(constant_lookup, values=mapping)
         assert first.semantic_key == cached.semantic_key
         assert cached.compiled_func is None
         node = StatusNode(cached, [int]).start()
         assert node.execute([1]) == (31, True)
-        monkeypatch.setitem(LOOKUP, 1, 99)
+        mapping[1] = 99
         assert node.execute([1]) == (31, True)
-        changed = compile_function(frozen_lookup)
+        changed = compile_function(constant_lookup, values=mapping)
         assert changed.semantic_key != first.semantic_key
         other = StatusNode(changed, [int]).start()
         try:
@@ -91,16 +85,8 @@ def test_global_dict_snapshots_are_owned_readonly_and_keyed(monkeypatch, tmp_pat
         node.start()
         assert node.execute([2]) == (41, True)
         node.stop()
-        reordered = dict(reversed(list(LOOKUP.items())))
-        monkeypatch.setattr(DIMENSIONS, "LOOKUP", reordered)
-        assert compile_function(frozen_lookup).semantic_key != changed.semantic_key
+        reordered = dict(reversed(list(mapping.items())))
+        assert compile_function(constant_lookup, values=reordered).semantic_key != changed.semantic_key
 
     with pytest.raises(TypingError, match="read.only|readonly"):
-        compile_function(mutate_lookup)
-
-
-@pytest.mark.parametrize("mapping", [{}, {1: []}, {1: 2, 2: 3.0}])
-def test_unsupported_global_dicts_have_diagnostics(monkeypatch, mapping):
-    monkeypatch.setitem(globals(), "LOOKUP", mapping)
-    with pytest.raises(TypeError, match="global dict|Global dict"):
-        compile_function(read_lookup)
+        compile_function(mutate_lookup, values=mapping)
