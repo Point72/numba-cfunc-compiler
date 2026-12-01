@@ -93,7 +93,6 @@ def build_semantic_key(
     *,
     force_inline: bool = False,
     frozen_globals: dict[str, str] | None = None,
-    strict_exceptions: bool = False,
 ) -> str:
     payload = {
         "new_func_code": new_func_code,
@@ -101,7 +100,6 @@ def build_semantic_key(
         "cfunc_kwargs": cfunc_kwargs,
         "force_inline": force_inline,
         "frozen_globals": frozen_globals or {},
-        "strict_exceptions": strict_exceptions,
     }
     if typed_struct_layouts:
         payload["typed_structs"] = [layout.key for _, layout in sorted(typed_struct_layouts.items())]
@@ -251,7 +249,6 @@ def create_compiled_func(
         method_manager.hashes,
         force_inline=opts.force_inline,
         frozen_globals=frozen_globals.constants,
-        strict_exceptions=opts.strict_exceptions,
     )
     cfunc_code = f"""
 @cfunc({cfunc_sig}, {cfunc_kwargs})
