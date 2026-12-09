@@ -51,6 +51,13 @@ def apply_post_compilation(
     # the graph module's optimization pipeline.
     LLVMIRHelper.internalize_defined_functions(module, preserve_symbols={exported_entry_point})
     module.verify()
+    forbidden = [
+        symbol.name
+        for symbol in (*module.functions, *module.global_variables)
+        if symbol.is_declaration and symbol.name.startswith(("Py", "numba_gil_", "numba_do_raise", "numba_runtime_build_excinfo", "numba_unpickle"))
+    ]
+    if forbidden:
+        raise ValueError(f"Callback requires unsupported Python exception runtime: {', '.join(sorted(forbidden))}")
 
     return str(module), exported_entry_point
 
