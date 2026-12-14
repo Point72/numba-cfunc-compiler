@@ -4,7 +4,7 @@ import inspect
 from dataclasses import dataclass
 
 from numba import types
-from numba.extending import overload_method, register_jitable
+from numba.extending import infer_getattr, overload, overload_method, register_jitable
 
 
 @dataclass(frozen=True)
@@ -108,7 +108,25 @@ def _install_method(owner, name, implementation, arg_names, *, factory=False):
     )
     namespace = {"owner": owner, "implementation": implementation}
     exec(body, namespace)  # noqa: S102 - identifiers and fixed template are validated
-    overload_method(owner, name)(namespace["overload"])
+    from numba_cfunc_compiler.types.native.input import InputValueType
+
+    if issubclass(owner, InputValueType):
+        from numba.core.typing.templates import make_overload_method_template
+
+        function = namespace["overload"]
+        template = make_overload_method_template(owner, name, function, inline="never")
+
+        class PayloadFieldFirst(template):
+            def _resolve(self, typ, attr):
+                layout = getattr(typ.payload_type, "layout", None)
+                if attr == self._attr and layout is not None and any(field.name == attr for field in layout.fields):
+                    return self.context.resolve_getattr(typ.payload_type, attr)
+                return super()._resolve(typ, attr)
+
+        infer_getattr(PayloadFieldFirst)
+        overload(function)(function)
+    else:
+        overload_method(owner, name)(namespace["overload"])
 
 
 class InputSourceDescriptor:
@@ -143,7 +161,7 @@ class InputSourceDescriptor:
                 return function
             if self._frozen:
                 raise RuntimeError(f"Source methods for {self.identity} are frozen after compilation")
-            implementation = function if overload else register_jitable(inline="always")(function)
+            implementation = function if overload else register_jitable(inline="always", error_model="numpy")(function)
             _install_method(self.type_class, name, implementation, arg_names, factory=overload)
             self._methods[name] = (function, arg_names, overload)
             return function
@@ -193,7 +211,7 @@ class KeyedInputDescriptor:
                 raise RuntimeError(f"Basket methods for {self.identity} are frozen after compilation")
             if name in self._iter_methods:
                 raise ValueError(f"Method {name!r} is already registered on {self.identity}")
-            implementation = function if overload else register_jitable(inline="always")(function)
+            implementation = function if overload else register_jitable(inline="always", error_model="numpy")(function)
             _install_method(self.type_class, name, implementation, arg_names, factory=overload)
             self._methods[name] = (function, arg_names, overload)
             return function

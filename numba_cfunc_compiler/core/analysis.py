@@ -271,6 +271,9 @@ class FunctionAnalyzer:
                 continue
 
             ann = node.annotation
+            if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
+                ann = ast.parse(ann.value, mode="eval").body
+                node.annotation = ast.copy_location(ann, node.annotation)
 
             # Check for State[...] annotation
             if not (isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == "State"):

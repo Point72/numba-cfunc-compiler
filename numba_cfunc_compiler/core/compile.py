@@ -14,6 +14,7 @@ from numba.types import CPointer
 from numba_cfunc_compiler.compilation_cache import compile_cached
 from numba_cfunc_compiler.core.context import CompilationContext
 from numba_cfunc_compiler.core.converter import NumbaASTConverter
+from numba_cfunc_compiler.core.errors import STATUS_ABI_VERSION, StatusCompiler
 from numba_cfunc_compiler.core.function import NumbaFunctionInfo, validate_user_identifiers
 from numba_cfunc_compiler.core.names import (
     UNWRAP_SOURCE_NAME,
@@ -27,6 +28,7 @@ from numba_cfunc_compiler.core.postprocess import (
     apply_post_compilation,
     exported_entry_point_name,
 )
+from numba_cfunc_compiler.core.state_aliases import EXTERNAL_STATE_NAME, MarkBorrowedState, external_state
 from numba_cfunc_compiler.extension.callback_components import ComponentRegistry
 from numba_cfunc_compiler.frozen_globals import find_frozen_globals
 from numba_cfunc_compiler.numba_methods import NumbaMethodManager
@@ -114,6 +116,7 @@ def build_semantic_key(
     if method_hashes:
         payload["numba_methods"] = method_hashes
     payload["compiler_pipeline"] = {
+        "revision": 11,
         "numba": numba.__version__,
         "python": sys.version_info[:2],
     }
@@ -202,7 +205,7 @@ def create_compiled_func(
         state_names=frozenset(state_payloads),
         method_manager=method_manager,
     )
-    new_tree = transformer.visit(tree)
+    new_tree = ast.fix_missing_locations(MarkBorrowedState(state_payloads).visit(transformer.visit(tree)))
     new_func_code = ast.unparse(new_tree)
     keyed_input_bindings = tuple(sorted(variable_factory.typed_input_bindings.items()))
     keyed_basket_bindings = tuple(sorted(variable_factory.typed_keyed_bindings.items()))
@@ -230,7 +233,7 @@ def create_compiled_func(
     )
 
     cfunc_sig = ComponentRegistry.build_cfunc_signature()
-    cfunc_kwargs = "nopython=True, nogil=True, _nrt=False, error_model='numpy'"
+    cfunc_kwargs = "nopython=True, nogil=True, _nrt=False, error_model='numpy', pipeline_class=__ncc_status_compiler"
     if opts.fastmath:
         cfunc_kwargs += ", fastmath=True"
     frozen_globals = find_frozen_globals(new_tree, transformer.call_globals)
@@ -260,6 +263,7 @@ def create_compiled_func(
     exec_globals.update(
         {
             "cfunc": cfunc,
+            "__ncc_status_compiler": StatusCompiler,
             "CPointer": CPointer,
             "int64": int64,
             "int8": int8,
@@ -295,18 +299,26 @@ def create_compiled_func(
     from numba_cfunc_compiler.types.native.output import bind_output
 
     exec_globals.update({bind_output_name(idx): bind_output(sink_type) for idx, sink_type in output_bindings})
+    exec_globals[EXTERNAL_STATE_NAME] = external_state
     exec_globals.update({bind_state_name(name): payload.bind_function for name, payload in state_payloads.items()})
     exec_globals.update({state_store_name(name): payload.store_function(name) for name, payload in state_payloads.items()})
     exec_globals.update(method_manager.build_bindings(exec_globals))
 
     def compile_fresh():
-        exec(cfunc_code, exec_globals)  # noqa: S102 - generated function source
-        compiled_func = exec_globals[name]
-        result_ir, _ = apply_post_compilation(compiled_func, semantic_key, opts)
+        try:
+            exec(cfunc_code, exec_globals)  # noqa: S102 - generated function source
+            compiled_func = exec_globals[name]
+            result_ir, _ = apply_post_compilation(compiled_func, semantic_key, opts)
+        except (ValueError, numba.core.errors.NumbaError) as exc:
+            if callable(func):
+                raise type(exc)(f"{func.__qualname__} ({func.__code__.co_filename}:{func.__code__.co_firstlineno}): {exc}") from exc
+            raise
         return compiled_func, result_ir
 
     unkeyable = sorted(set(frozen_globals.unkeyable) | method_manager.unkeyable)
     compiled_func, result_ir = compile_cached(name, semantic_key, unkeyable, compile_fresh)
+
+    info.component_metadata["callback_abi_version"] = STATUS_ABI_VERSION
 
     return CompilationResult(
         compiled_func=compiled_func,

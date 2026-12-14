@@ -19,6 +19,7 @@ from numba.core.registry import cpu_target
 from numba.extending import register_jitable
 
 from numba_cfunc_compiler.core.converter import NumbaMethodASTConverter
+from numba_cfunc_compiler.core.value_calls import is_value_callable
 from numba_cfunc_compiler.core.variable_factory import VariableFactory
 from numba_cfunc_compiler.frozen_globals import _constant_text, find_frozen_globals
 
@@ -109,6 +110,7 @@ def _validate_helper(func: Callable, node: ast.FunctionDef) -> dict[str, Any]:
         if (
             not inspect.isfunction(value)
             and not isinstance(value, (types.ModuleType, type))
+            and not is_value_callable(value)
             and _constant_text(value) is None
             and not _is_numba_callable(value)
         ):
@@ -160,7 +162,7 @@ class NumbaMethodManager:
             function = function.value
         if (
             not isinstance(function, ast.Name)
-            or function.id in _local_names(converter.tree)
+            or function.id in converter.local_names
             or converter.variable_factory.from_variable_name(function.id) is not None
         ):
             return None
@@ -250,7 +252,7 @@ class NumbaMethodManager:
             exec(compile(tree, definition.helper.__code__.co_filename, "exec"), namespace)  # noqa: S102 - lowered helper source
             name = definition.node.name
             inline = "always" if definition.options.force_inline else "never"
-            bindings[name] = register_jitable(inline=inline)(namespace[name])
+            bindings[name] = register_jitable(inline=inline, error_model="numpy")(namespace[name])
             namespaces.append(namespace)
         for namespace in namespaces:
             namespace.update(bindings)
