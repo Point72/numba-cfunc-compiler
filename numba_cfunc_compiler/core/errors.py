@@ -17,6 +17,7 @@ class CallbackStatus(IntEnum):
 
 # Private codes propagated using Numba's native CPU calling convention. These
 # are never the public C ABI; the wrapper maps them to CallbackStatus.
+# Numba-generated errors bypass return_checked_error and keep their original native codes.
 _CHECKED_ERROR_BASE = 64
 STATUS_ABI_VERSION = 2
 
@@ -39,7 +40,9 @@ def _create_status_wrapper(context, library, fndesc, env, call_helper):
     public_type = ir.FunctionType(ir.IntType(32), [context.get_value_type(typ) for typ in fndesc.argtypes])
     wrapper = ir.Function(module, public_type, fndesc.llvm_cfunc_wrapper_name)
     builder = ir.IRBuilder(wrapper.append_basic_block("entry"))
+    # CPUCallConv.call_function returns (Status, LLVM return value)
     status, value = context.call_conv.call_function(builder, native, fndesc.restype, fndesc.argtypes, wrapper.args, attrs=("alwaysinline",))
+    # Undo the offset only for our checked errors. All other native errors, become EXCEPTION here. 
     first = ir.Constant(ir.IntType(32), _CHECKED_ERROR_BASE + CallbackStatus.INDEX_OOB)
     last = ir.Constant(ir.IntType(32), _CHECKED_ERROR_BASE + CallbackStatus.NULL_REF)
     checked = builder.and_(builder.icmp_signed(">=", status.code, first), builder.icmp_signed("<=", status.code, last))
