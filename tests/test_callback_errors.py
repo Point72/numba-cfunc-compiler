@@ -219,7 +219,9 @@ def test_null_receivers_probes_and_runtime_tags():
 @pytest.mark.skipif(shutil.which("gcc") is None, reason="gcc is required for standalone callback validation")
 def test_status_callback_runs_without_python(tmp_path):
     result = compile_function(assertion)
-    machine = llvm.Target.from_default_triple().create_target_machine(reloc="pic")
+    # llvmlite's jitdefault code model emits ELF on Windows for MCJIT;
+    # standalone linking needs the platform's native object format (COFF).
+    machine = llvm.Target.from_default_triple().create_target_machine(reloc="pic", codemodel="default")
     obj = tmp_path / "callback.o"
     obj.write_bytes(machine.emit_object(llvm.parse_assembly(result.llvm_ir)))
     source = tmp_path / "caller.c"
@@ -237,8 +239,8 @@ int main(void) {{
 }}
 """)
     executable = tmp_path / "caller"
-    subprocess.run(["gcc", str(source), str(obj), "-o", str(executable)], check=True, capture_output=True)
-    subprocess.run([str(executable)], check=True, capture_output=True)
+    subprocess.run(["gcc", str(source), str(obj), "-o", str(executable)], check=True)
+    subprocess.run([str(executable)], check=True)
 
 
 def test_lifecycle_errors_return_status():
