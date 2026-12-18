@@ -116,7 +116,6 @@ def build_semantic_key(
     if method_hashes:
         payload["numba_methods"] = method_hashes
     payload["compiler_pipeline"] = {
-        "revision": 11,
         "numba": numba.__version__,
         "python": sys.version_info[:2],
     }
