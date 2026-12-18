@@ -42,7 +42,7 @@ def _create_status_wrapper(context, library, fndesc, env, call_helper):
     builder = ir.IRBuilder(wrapper.append_basic_block("entry"))
     # CPUCallConv.call_function returns (Status, LLVM return value)
     status, value = context.call_conv.call_function(builder, native, fndesc.restype, fndesc.argtypes, wrapper.args, attrs=("alwaysinline",))
-    # Undo the offset only for our checked errors. All other native errors, become EXCEPTION here. 
+    # Undo the offset only for our checked errors. All other native errors, become EXCEPTION here.
     first = ir.Constant(ir.IntType(32), _CHECKED_ERROR_BASE + CallbackStatus.INDEX_OOB)
     last = ir.Constant(ir.IntType(32), _CHECKED_ERROR_BASE + CallbackStatus.NULL_REF)
     checked = builder.and_(builder.icmp_signed(">=", status.code, first), builder.icmp_signed("<=", status.code, last))
