@@ -1,4 +1,4 @@
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from numba_cfunc_compiler.extension.bindings import register_value_type, value_binding
 from numba_cfunc_compiler.extension.input_sources import SLOT_INDEX, KeyFilter, SourceField, register_input_source, register_keyed_input
