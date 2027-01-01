@@ -54,12 +54,12 @@ jobs:
           persist-credentials: false
 
       - name: Setup Python
-        uses: actions-ext/python/setup@c7ef9cbf13bc854a8d1422e9f8c6ee7a7ce1b911
+        uses: actions-ext/python/setup@bf990e4d74d241214e633019febd122150d7d679
         with:
           version: ${{ matrix.python.version }}
 
       - name: Setup C++
-        uses: actions-ext/cpp/setup@af7848575f1ffbc73c596660554886c97580b4ad
+        uses: actions-ext/cpp/setup@7b504cd00848b5735111e26a6767f079efa42b24
 
       - name: Install dependencies
         run: make develop
@@ -95,7 +95,7 @@ jobs:
         if: matrix.platform.name == 'ubuntu-24.04' && matrix.python.primary
 
       - name: Upload coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32  # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
         if: matrix.target == 'native'
@@ -145,13 +145,13 @@ jobs:
         if: matrix.platform.name == 'windows-2025'
 
       - name: Test wheel
-        uses: actions-ext/python/test-wheel@c7ef9cbf13bc854a8d1422e9f8c6ee7a7ce1b911
+        uses: actions-ext/python/test-wheel@bf990e4d74d241214e633019febd122150d7d679
         with:
           module: numba_cfunc_compiler
         if: matrix.target == 'native' && runner.os == 'Linux'
 
       - name: Test source distribution
-        uses: actions-ext/python/test-sdist@c7ef9cbf13bc854a8d1422e9f8c6ee7a7ce1b911
+        uses: actions-ext/python/test-sdist@bf990e4d74d241214e633019febd122150d7d679
         with:
           module: numba_cfunc_compiler
         if: matrix.platform.name == 'ubuntu-24.04'
